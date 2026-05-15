@@ -1,0 +1,116 @@
+Here's the full context dump for your embedded project:
+
+---
+
+## Project: GPS + GSM Vehicle Tracking System
+Course: Embedded & Autonomous Systems — Dr. Muhammad Bilal Qureshi
+University: Central Asian University, School of Engineering, Dept. of Computer Science
+Section: CS2-23
+Group name: NightOwls
+Deadline: 6th March 2026
+
+### Team
+| Name | Student ID | Role |
+|---|---|---|
+| Mirjalol | 230234 | Hardware & Embedded Systems Lead |
+| Hikmatillo | 230272 | GPS/GSM Integration & Firmware |
+| Sherzod | 230804 | Dashboard, Testing & Documentation |
+
+---
+
+### Final hardware decisions (after discussion)
+- MCU: ESP32 DevKit v1 (38-pin) — chosen over Arduino Mega for built-in Wi-Fi, dual-core 240MHz, cheaper, 3.3V native logic
+- GPS: NEO-6M with ceramic antenna — UART, 3.3V, 1Hz fix rate, ±2.5m accuracy
+- GSM: SIM800L — UART, quad-band, powered from Li-Ion 18650 battery separately (NOT from ESP32 3.3V — draws up to 2A burst)
+- Motion: MPU-6050 — I2C accelerometer + gyroscope for vehicle start/stop detection
+- Feedback: Active buzzer + red/green LEDs (220Ω resistors in series)
+- Power: Li-Ion 18650 for SIM800L, USB for ESP32 during dev, LM2596 buck converter for final vehicle install (12V→5V)
+
+### Components removed after discussion
+- ❌ LCD 16x2 — removed (web dashboard makes it redundant; LEDs sufficient for status)
+- ❌ SMS alerts — removed (GPRS to web dashboard is sufficient; SMS redundant when dashboard is live)
+- ❌ AMS1117 — removed (NEO-6M and ESP32 DevKit both have onboard 3.3V regulators)
+
+---
+
+### Pin connections (ESP32 DevKit v1)
+| Component | Its pin | ESP32 pin |
+|---|---|---|
+| NEO-6M GPS | TX | GPIO16 (RX2) |
+| NEO-6M GPS | VCC | 3V3 |
+| NEO-6M GPS | GND | GND |
+| SIM800L | TXD | GPIO4 (RX1) |
+| SIM800L | RXD | GPIO5 (TX1) |
+| SIM800L | VCC | Li-Ion 18650 (+) directly |
+| SIM800L | GND | Common GND |
+| MPU-6050 | SDA | GPIO21 |
+| MPU-6050 | SCL | GPIO22 |
+| MPU-6050 | VCC | 3V3 |
+| MPU-6050 | GND | GND |
+| Buzzer | + | GPIO2 |
+| Buzzer | – | GND |
+| Green LED | + (via 220Ω) | GPIO15 |
+| Red LED | + (via 220Ω) | GPIO13 (suggested) |
+| All GNDs | GND | Common GND bus |
+
+---
+
+### Software stack
+- IDE: Arduino IDE 2.x with PlatformIO
+- Language: C/C++
+- GPS parsing: TinyGPS++ library
+- GSM: AT command layer (custom wrapper)
+- Geo-fence logic: Haversine formula on-device (fully offline)
+- Web dashboard: Node.js + Express backend, Leaflet.js map frontend
+- Data format: JSON via HTTP POST over GPRS
+- Storage: SQLite on server
+
+### UART allocation
+- UART2 (GPIO16/17) → NEO-6M GPS
+- UART1 (GPIO4/5) → SIM800L GSM
+- UART0 (USB) → Serial monitor / debug
+
+### I2C allocation
+- GPIO21 SDA, GPIO22 SCL → MPU-6050
+
+---
+
+### System flow
+1. Power-on → ESP32 initializes GPS, GSM, MPU-6050
+2. Wait for GPS satellite fix (green LED blinks during acquisition)
+3. GPS fix acquired → parse NMEA → store coordinates
+4. Haversine geo-fence check every 1 second → if breach → buzzer + red LED
+5. MPU-6050 interrupt → log motion/ignition event with timestamp
+6. Every 30 seconds → HTTP POST JSON {lat, lng, speed, timestamp} to server via GPRS
+7. Server stores in SQLite → Leaflet.js renders route polyline on web dashboard
+
+---
+
+### Key warnings for implementation
+- SIM800L must be powered from Li-Ion 18650 directly — not from ESP32 pins
+- All module GNDs must share a common GND bus — otherwise UART won't work
+- SIM800L needs a 2A capable power source — thin wires will cause voltage drop and random resets
+- Test components one at a time: ESP32 alone → GPS → GSM → MPU → buzzer/LEDs
+- SIM800L baud rate default is 9600 — match in firmware
+- NEO-6M takes 30–60 seconds for cold GPS fix outdoors
+
+---
+
+### Simulation / prototyping
+- Tinkercad: not suitable — no ESP32, no SIM800L
+- Wokwi.com recommended — has ESP32, supports most sensors, browser-based, free
+- Fritzing: good for final wiring diagram export
+
+---
+### What's done so far
+- ✅ Project proposal PDF submitted (all 8 mandatory sections covered)
+- ✅ Hardware decisions finalized
+- ✅ Pin mapping finalized
+- ✅ Wiring diagram created
+- ⏳ Firmware — not started
+- ⏳ Web dashboard — not started
+- ⏳ Physical prototype — not started
+
+---
+
+Copy-paste this into your next agent/chat and it will have full context to continue from exactly where we left off. Good luck with the build! 🚗📡

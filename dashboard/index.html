@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>NightOwls Tracker — Dashboard</title>
+
+  <!-- Leaflet (map) -->
+  <link rel="stylesheet"
+        href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          crossorigin=""></script>
+
+  <!-- Eclipse Paho MQTT JS -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+
+  <style>
+    :root {
+      --bg:        #0f1115;
+      --panel:     #181c23;
+      --panel2:    #20252e;
+      --accent:    #4ea3ff;
+      --good:      #5be584;
+      --bad:       #ff6663;
+      --warn:      #f0b400;
+      --text:      #d6dde6;
+      --muted:     #7a8294;
+    }
+    *  { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      height: 100vh;
+    }
+    .sidebar {
+      background: var(--panel);
+      padding: 16px;
+      overflow-y: auto;
+      border-right: 1px solid #000;
+    }
+    h1 {
+      font-size: 16px;
+      margin: 0 0 14px;
+      letter-spacing: .5px;
+      color: var(--accent);
+    }
+    .conn {
+      font-size: 12px;
+      padding: 6px 10px;
+      border-radius: 4px;
+      background: var(--panel2);
+      margin-bottom: 14px;
+      display: flex; justify-content: space-between;
+    }
+    .conn .dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--bad);
+      align-self: center;
+    }
+    .conn.ok .dot { background: var(--good); }
+
+    .stats {
+      background: var(--panel2);
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-size: 13px;
+      margin-bottom: 14px;
+    }
+    .stats .row { display: flex; justify-content: space-between; padding: 3px 0; }
+    .stats .k   { color: var(--muted); }
+    .stats .v   { font-variant-numeric: tabular-nums; }
+    .pill {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .pill.good { background: rgba(91,229,132,.15);  color: var(--good); }
+    .pill.bad  { background: rgba(255,102,99,.15);  color: var(--bad);  }
+    .pill.warn { background: rgba(240,180,0,.15);   color: var(--warn); }
+
+    .events {
+      background: var(--panel2);
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-size: 12px;
+      max-height: 40vh;
+      overflow-y: auto;
+    }
+    .events h2 { font-size: 11px; color: var(--muted); margin: 0 0 6px; letter-spacing: .8px; text-transform: uppercase; }
+    .events .ev {
+      padding: 5px 0;
+      border-bottom: 1px solid rgba(255,255,255,.05);
+      font-family: ui-monospace, Menlo, monospace;
+    }
+    .events .ev:last-child { border: none; }
+    .events .ts { color: var(--muted); margin-right: 6px; }
+    .events .breach { color: var(--bad); }
+
+    #map { height: 100vh; }
+    .leaflet-container { background: #1a1f29; }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <h1>NIGHTOWLS TRACKER</h1>
+
+      <div id="conn" class="conn">
+        <span>MQTT</span>
+        <span><span id="conn-text">disconnected</span> <span class="dot"></span></span>
+      </div>
+
+      <div class="stats">
+        <div class="row"><span class="k">Last update</span><span id="s-age" class="v">—</span></div>
+        <div class="row"><span class="k">GPS module</span><span class="v"><span id="s-gps" class="pill bad">OFF</span></span></div>
+        <div class="row"><span class="k">Fix</span><span class="v"><span id="s-fix" class="pill bad">NO</span></span></div>
+        <div class="row"><span class="k">Satellites</span><span id="s-sat" class="v">—</span></div>
+        <div class="row"><span class="k">NMEA rate</span><span id="s-gps-rate" class="v">—</span></div>
+        <div class="row"><span class="k">Latitude</span><span id="s-lat" class="v">—</span></div>
+        <div class="row"><span class="k">Longitude</span><span id="s-lng" class="v">—</span></div>
+        <div class="row"><span class="k">Speed</span><span id="s-spd" class="v">—</span></div>
+        <div class="row"><span class="k">Moving</span><span class="v"><span id="s-moving" class="pill bad">NO</span></span></div>
+        <div class="row"><span class="k">In fence</span><span class="v"><span id="s-fence" class="pill good">YES</span></span></div>
+        <div class="row"><span class="k">IMU</span><span class="v"><span id="s-imu" class="pill bad">FAIL</span></span></div>
+        <div class="row"><span class="k">Uptime</span><span id="s-up" class="v">—</span></div>
+      </div>
+
+      <div class="events">
+        <h2>Event log</h2>
+        <div id="event-list"><div class="ev"><span class="ts">--:--:--</span>(no events)</div></div>
+      </div>
+    </aside>
+    <main><div id="map"></div></main>
+  </div>
+
+<script>
+// ============================================================================
+// Configuration — edit to match your setup. DEMO ONLY: credentials are
+// visible to anyone who views the page source. Fine for a school demo on
+// a local network; never deploy this as-is.
+// ============================================================================
+const CONF = {
+  brokerHost: "b190f1a959314b639a47391365f83f27.s1.eu.hivemq.cloud",
+  brokerPort: 8884,             // HiveMQ Cloud WSS (TLS WebSocket)
+  brokerPath: "/mqtt",
+  brokerSSL:  true,
+  username:   "nightowls",
+  password:   "Hikmat2005$",
+  topics:     ["nightowls/tracker/telemetry", "nightowls/tracker/event"],
+
+  // Geofence (must match config.h — used only to draw the visual circle)
+  fence: { lat: 41.328250, lng: 69.427350, radiusM: 50 },
+};
+
+// ============================================================================
+// Map setup
+// ============================================================================
+const map = L.map('map').setView([CONF.fence.lat, CONF.fence.lng], 18);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 20,
+  attribution: '© OpenStreetMap',
+}).addTo(map);
+
+const fenceCircle = L.circle([CONF.fence.lat, CONF.fence.lng], {
+  radius: CONF.fence.radiusM, color: '#4ea3ff', weight: 2,
+  fillColor: '#4ea3ff', fillOpacity: 0.10,
+}).addTo(map);
+
+let trailCoords = [];
+const trail = L.polyline([], { color: '#5be584', weight: 3, opacity: 0.7 }).addTo(map);
+let marker = null;
+
+// ============================================================================
+// Status panel helpers
+// ============================================================================
+const $ = (id) => document.getElementById(id);
+let lastTelemetryAt = 0;
+
+function setPill(el, on, goodLabel, badLabel) {
+  el.textContent = on ? goodLabel : badLabel;
+  el.classList.toggle('good', !!on);
+  el.classList.toggle('bad', !on);
+}
+
+function setPill3(el, label, cls) {  // cls: 'good' | 'warn' | 'bad'
+  el.textContent = label;
+  el.classList.remove('good', 'warn', 'bad');
+  el.classList.add(cls);
+}
+
+// NEO-6M health is derived from the rate of bytes/sentences flowing through
+// TinyGPS++ (gpsRx / gpsOk fields). The firmware publishes cumulative
+// counts, so we compare to the previous sample to get a per-second rate.
+const gpsHealth = { prevRx: 0, prevOk: 0, prevTime: 0, rateBytes: 0, rateSentences: 0 };
+
+function updateGpsStatus(t) {
+  const now = Date.now();
+  const dt  = (now - gpsHealth.prevTime) / 1000;
+  if (gpsHealth.prevTime > 0 && dt > 0) {
+    if (typeof t.gpsRx === 'number') gpsHealth.rateBytes     = (t.gpsRx - gpsHealth.prevRx) / dt;
+    if (typeof t.gpsOk === 'number') gpsHealth.rateSentences = (t.gpsOk - gpsHealth.prevOk) / dt;
+  }
+  if (typeof t.gpsRx === 'number') gpsHealth.prevRx = t.gpsRx;
+  if (typeof t.gpsOk === 'number') gpsHealth.prevOk = t.gpsOk;
+  gpsHealth.prevTime = now;
+
+  // NEO-6M at 1 Hz emits ~80–150 bytes/s. <10 b/s = the receiver isn't talking.
+  if (gpsHealth.rateBytes < 10 && gpsHealth.prevTime > 0 && gpsHealth.rateSentences === 0 && gpsHealth.rateBytes === 0) {
+    // First sample after page load — don't claim "OFF" until we have at least
+    // one delta to base the verdict on.
+    setPill3($('s-gps'), '...', 'warn');
+  } else if (gpsHealth.rateBytes < 10) {
+    setPill3($('s-gps'), 'OFF', 'bad');
+  } else if (t.fix === 1) {
+    setPill3($('s-gps'), 'LOCKED', 'good');
+  } else {
+    setPill3($('s-gps'), 'SEARCHING', 'warn');
+  }
+
+  $('s-gps-rate').textContent =
+    gpsHealth.rateSentences > 0
+      ? gpsHealth.rateSentences.toFixed(1) + ' sentences/s'
+      : '—';
+}
+
+function updateStats(t) {
+  if (typeof t.fix === 'number')     setPill($('s-fix'), t.fix === 1, 'YES', 'NO');
+  if (typeof t.moving === 'number')  setPill($('s-moving'), t.moving === 1, 'YES', 'NO');
+  if (typeof t.inFence === 'number') setPill($('s-fence'), t.inFence === 1, 'YES', 'NO');
+  if (typeof t.imu === 'number')     setPill($('s-imu'), t.imu === 1, 'OK', 'FAIL');
+  if (typeof t.sat === 'number')     $('s-sat').textContent = t.sat;
+  if (typeof t.lat === 'number')     $('s-lat').textContent = t.lat.toFixed(6);
+  if (typeof t.lng === 'number')     $('s-lng').textContent = t.lng.toFixed(6);
+  if (typeof t.spd === 'number')     $('s-spd').textContent = t.spd.toFixed(1) + ' km/h';
+  if (typeof t.up  === 'number')     $('s-up').textContent  = t.up + ' s';
+}
+
+setInterval(() => {
+  if (lastTelemetryAt === 0) { $('s-age').textContent = '—'; return; }
+  const age = ((Date.now() - lastTelemetryAt) / 1000).toFixed(0);
+  $('s-age').textContent = age + ' s ago';
+}, 500);
+
+function pushEvent(text, cls) {
+  const wrap = $('event-list');
+  if (wrap.children.length === 1 && wrap.children[0].textContent.includes('no events')) {
+    wrap.innerHTML = '';
+  }
+  const ts = new Date().toLocaleTimeString();
+  const div = document.createElement('div');
+  div.className = 'ev';
+  div.innerHTML = `<span class="ts">${ts}</span><span class="${cls || ''}">${text}</span>`;
+  wrap.prepend(div);
+  while (wrap.children.length > 50) wrap.removeChild(wrap.lastChild);
+}
+
+// ============================================================================
+// MQTT — Paho over WebSockets
+// ============================================================================
+const clientId = "dashboard-" + Math.random().toString(36).slice(2, 10);
+const client = new Paho.MQTT.Client(CONF.brokerHost, CONF.brokerPort, CONF.brokerPath, clientId);
+
+function setConn(state, label) {
+  const el = $('conn');
+  el.classList.toggle('ok', state === 'connected');
+  $('conn-text').textContent = label;
+}
+
+client.onConnectionLost = (resp) => {
+  setConn('lost', `lost (${resp.errorMessage || 'unknown'})`);
+  setTimeout(connect, 2000);
+};
+
+client.onMessageArrived = (msg) => {
+  let payload;
+  try { payload = JSON.parse(msg.payloadString); }
+  catch (e) { console.warn('non-JSON payload on', msg.destinationName, msg.payloadString); return; }
+
+  if (msg.destinationName.endsWith('/telemetry')) {
+    lastTelemetryAt = Date.now();
+    updateStats(payload);
+    updateGpsStatus(payload);
+    if (typeof payload.lat === 'number' && typeof payload.lng === 'number') {
+      const ll = [payload.lat, payload.lng];
+      if (!marker) {
+        marker = L.marker(ll).addTo(map);
+        map.setView(ll, 18);
+      } else {
+        marker.setLatLng(ll);
+      }
+      trailCoords.push(ll);
+      if (trailCoords.length > 200) trailCoords.shift();
+      trail.setLatLngs(trailCoords);
+    }
+  } else if (msg.destinationName.endsWith('/event')) {
+    if (payload.event === 'breach') {
+      pushEvent(`BREACH at ${payload.distM?.toFixed?.(1) ?? '?'} m from centre`, 'breach');
+    } else {
+      pushEvent(JSON.stringify(payload));
+    }
+  }
+};
+
+function connect() {
+  setConn('connecting', 'connecting...');
+  client.connect({
+    userName: CONF.username,
+    password: CONF.password,
+    useSSL:   CONF.brokerSSL,
+    keepAliveInterval: 30,
+    cleanSession: true,
+    onSuccess: () => {
+      setConn('connected', 'connected');
+      CONF.topics.forEach(t => client.subscribe(t, { qos: 0 }));
+      pushEvent(`subscribed to ${CONF.topics.length} topic(s)`);
+    },
+    onFailure: (err) => {
+      setConn('failed', `failed (${err.errorMessage || err.errorCode})`);
+      setTimeout(connect, 3000);
+    },
+  });
+}
+connect();
+</script>
+</body>
+</html>
